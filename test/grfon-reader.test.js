@@ -11,6 +11,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
+const { readEnvValue, findOnPath } = require("../interpreter.js");
 const { model, lint } = require("../grfon.js");
 
 const extension = path.join(__dirname, "..");
@@ -21,65 +22,19 @@ const asker = path.join(__dirname, "grfon-reader.ms");
 
 // ── Finding the interpreter ─────────────────────────────────────────────────
 
-// The interpreter, found the way extension.js finds it: MINISCRIPT_EXE_PATH from the project's
-// .env, then the same name in the environment, then `miniscript` on PATH. The extension's first
-// step is a VS Code setting, which a Node process cannot read, and its second names a path that
-// has to exist rather than falling through to the next one - so a .env naming an interpreter that
-// is not there is reported here rather than quietly skipped.
-function envPath(dir, key) {
-	let text;
-	try {
-		text = fs.readFileSync(path.join(dir, ".env"), "utf8");
-	} catch {
-		return undefined;
-	}
-	for (const rawLine of text.split(/\r?\n/)) {
-		const line = rawLine.trim();
-		if (!line || line.startsWith("#")) continue;
-		const equals = line.indexOf("=");
-		if (equals < 0) continue;
-		if (line.slice(0, equals).trim() !== key) continue;
-		let value = line.slice(equals + 1).trim();
-		if (
-			value.length >= 2 &&
-			((value.startsWith('"') && value.endsWith('"')) ||
-				(value.startsWith("'") && value.endsWith("'")))
-		) {
-			value = value.slice(1, -1);
-		}
-		return value || undefined;
-	}
-	return undefined;
-}
-
-function onPath(name) {
-	const dirs = String(process.env.PATH || "")
-		.split(path.delimiter)
-		.filter(Boolean);
-	const candidates =
-		process.platform === "win32" ? [`${name}.exe`, `${name}.cmd`, `${name}.bat`, name] : [name];
-	for (const dir of dirs) {
-		for (const candidate of candidates) {
-			const full = path.join(dir, candidate);
-			try {
-				if (fs.statSync(full).isFile()) return full;
-			} catch {
-				// Not in this directory; keep looking.
-			}
-		}
-	}
-	return undefined;
-}
-
-// The command to ask, a reason a configured one is not there, or neither when nothing names one.
+// MINISCRIPT_EXE_PATH from the project's .env, through the same helper extension.js reads it with,
+// then the name in the environment, which is what the notebook and testing suites honour, then
+// `miniscript` on PATH. The extension's first look is a VS Code setting a Node process cannot
+// read; its second is reported here rather than quietly skipped, so a .env naming an interpreter
+// that is not there fails instead of leaving this check silent.
 function interpreterFor() {
-	const named = envPath(root, "MINISCRIPT_EXE_PATH") || process.env.MINISCRIPT_EXE_PATH;
+	const named = readEnvValue(root, "MINISCRIPT_EXE_PATH") || process.env.MINISCRIPT_EXE_PATH;
 	if (named) {
 		const resolved = path.resolve(root, named);
 		if (fs.existsSync(resolved)) return { command: resolved };
 		return { missing: "MINISCRIPT_EXE_PATH names an interpreter that does not exist" };
 	}
-	const found = onPath("miniscript");
+	const found = findOnPath("miniscript");
 	return found ? { command: found } : {};
 }
 
@@ -126,10 +81,14 @@ function absolute(text) {
 	return (loc) => starts[loc.line] + loc.character;
 }
 
-// The text with one span replaced, which for an empty span is the text with something put there.
+// The text with one span replaced, and the text with something put at an offset.
 function cutting(text, range, replacement) {
 	const at = absolute(text);
 	return text.slice(0, at(range.start)) + replacement + text.slice(at(range.end));
+}
+
+function putting(text, offset, addition) {
+	return text.slice(0, offset) + addition + text.slice(offset);
 }
 
 // A reference outside the groups block: inside a group body the reader has refusals of its own
@@ -142,36 +101,29 @@ function atUse(found, reference) {
 	return at.line > end.line || (at.line === end.line && at.character >= end.character);
 }
 
-// How many arguments a group takes: the reader's own reading of an absent takes.
-function takesOf(group) {
-	return group.takes === undefined ? 0 : group.takes;
-}
-
-// The corpus: the service documents, then the fixture here. Its two groups take the same two
-// arguments and only one of them holds provides, which is the pair a provides use is bent with -
-// no service document has one, so without it the reader's provides rule would be compared nowhere.
-const FIXTURES = ["provides.grfon"];
-
+// The corpus: the service documents, then the fixture in this folder, whose two groups take the
+// same two arguments and only one of them holds provides - the pair a provides use is bent with.
+// No service document has one, so without it the reader's provides rule is compared nowhere.
 function corpus() {
 	const service = fs
 		.readdirSync(documents)
 		.filter((file) => file.endsWith(".grfon"))
 		.sort()
 		.map((file) => ({ name: file, text: fs.readFileSync(path.join(documents, file), "utf8") }));
-	const fixtures = FIXTURES.map((file) => ({
-		name: `test/${file}`,
-		text: fs.readFileSync(path.join(__dirname, file), "utf8"),
-	}));
-	return [...service, ...fixtures];
+	const fixture = fs.readFileSync(path.join(__dirname, "provides.grfon"), "utf8");
+	return [...service, { name: "test/provides.grfon", text: fixture }];
 }
 
-// The corpus and its bent copies, each with the squiggle codes grfon.js should report and the
-// group names the reader's own sentence should mention.
+// The corpus and its bent copies, each with the squiggle codes grfon.js should report, the group
+// names the reader's own sentence should mention, and what else it should say about the reason.
 function cases() {
 	const out = [];
 	for (const { name, text } of corpus()) {
 		const found = model(text);
 		const named = new Map(found.groups.map((group) => [group.name, group]));
+		// The references a document can be bent at, and the ones of those that ask for a part.
+		const outside = found.references.filter((reference) => atUse(found, reference));
+		const uses = outside.filter((reference) => reference.expected);
 		out.push({ what: name, text, codes: [], names: [] });
 
 		// A group nobody declares: its declaration is renamed and every use of it is left alone.
@@ -192,20 +144,12 @@ function cases() {
 		// A group holding another part: once for each part the document asks for at a use, so the
 		// reader's rule is compared for params, facts, once, series, provides and reply alike and
 		// not only for the first kind the file happens to write.
-		const wanted = [
-			...new Set(
-				found.references
-					.filter((reference) => reference.expected && atUse(found, reference))
-					.map((reference) => reference.expected)
-			),
-		];
-		for (const kind of wanted) {
-			const target = found.references.find(
+		for (const kind of new Set(uses.map((reference) => reference.expected))) {
+			const target = uses.find(
 				(reference) =>
 					reference.expected === kind &&
-					atUse(found, reference) &&
 					named.has(reference.name) &&
-					takesOf(named.get(reference.name)) === reference.args
+					(named.get(reference.name).takes || 0) === reference.args
 			);
 			if (!target) continue;
 			// The same number of arguments, so the only thing the reader has to object to is the
@@ -213,7 +157,7 @@ function cases() {
 			const other = found.groups.find(
 				(group) =>
 					group.name !== target.name &&
-					takesOf(group) === target.args &&
+					(group.takes || 0) === target.args &&
 					!group.kinds.includes(kind) &&
 					group.kinds.some((each) => each !== "takes")
 			);
@@ -228,38 +172,33 @@ function cases() {
 		}
 
 		// Arguments a group does not take, and one too many for a group that does.
-		const plain = found.references.find(
-			(reference) =>
-				reference.args === 0 &&
-				named.has(reference.name) &&
-				(named.get(reference.name).takes === undefined || named.get(reference.name).takes === 0) &&
-				atUse(found, reference)
-		);
+		const plain = outside.find((reference) => {
+			const group = named.get(reference.name);
+			return group && reference.args === 0 && (group.takes || 0) === 0;
+		});
 		if (plain) {
-			const range = { start: plain.range.end, end: plain.range.end };
 			out.push({
 				what: `${name}: ${plain.name} given an argument it takes none of`,
-				text: cutting(text, range, "(1)"),
+				text: putting(text, absolute(text)(plain.range.end), "(1)"),
 				codes: ["arguments"],
 				names: [plain.name],
 				said: "takes no arguments",
 			});
 		}
-		const counted = found.references.find((reference) => {
+		const counted = outside.find((reference) => {
 			const group = named.get(reference.name);
-			return group && reference.args > 0 && group.takes === reference.args && atUse(found, reference);
+			return group && reference.args > 0 && group.takes === reference.args;
 		});
-		if (counted) {
-			const close = text.indexOf(")", absolute(text)(counted.range.end));
-			if (close !== -1) {
-				out.push({
-					what: `${name}: ${counted.name} given one argument too many`,
-					text: text.slice(0, close) + ", 0" + text.slice(close),
-					codes: ["arguments"],
-					names: [counted.name],
-					said: "was given",
-				});
-			}
+		// One more argument goes inside the argument list, before the parenthesis that closes it.
+		const close = counted ? text.indexOf(")", absolute(text)(counted.range.end)) : -1;
+		if (counted && close !== -1) {
+			out.push({
+				what: `${name}: ${counted.name} given one argument too many`,
+				text: putting(text, close, ", 0"),
+				codes: ["arguments"],
+				names: [counted.name],
+				said: "was given",
+			});
 		}
 	}
 	return out;
@@ -319,8 +258,4 @@ test("every squiggle on a service document says what the reader says", (t) => {
 	for (const kind of ["params", "facts", "once", "series", "provides", "reply", "endpoint"]) {
 		assert.ok(bent.has(kind), `a use of a ${kind} was bent into a group that does not hold it`);
 	}
-	assert.ok(
-		found.length > fs.readdirSync(documents).filter((file) => file.endsWith(".grfon")).length,
-		"the corpus is measured beside bent copies of it"
-	);
 });
