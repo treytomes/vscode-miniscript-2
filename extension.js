@@ -3,6 +3,7 @@ const path = require("path");
 const vscode = require("vscode");
 const testing = require("./testing");
 const features = require("./features");
+const grfon = require("./grfon-features");
 const notebook = require("./notebook");
 const run = require("./run");
 
@@ -104,6 +105,7 @@ function activate(context) {
 	run.register(context, { resolveInterpreter, projectDirFor, readEnvValue });
 	testing.register(context, { resolveInterpreter });
 	features.register(context);
+	grfon.register(context);
 	notebook.register(context, { resolveInterpreter, projectDirFor, readEnvValue });
 }
 
