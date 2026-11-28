@@ -1,8 +1,9 @@
 // grfon.js's refusals put to the reader that writes them: src/services/document.ms, run over every
-// ../services/*.grfon and over each document bent one broken reference at a time. A squiggle on a
-// document the reader accepts would teach a reader to ignore the squiggles, and a document the
-// reader refuses with nothing said is one that fails at load with the editor silent. The rules are
-// the reader's, so a squiggle that drifts from them has to fail here rather than in a document.
+// ../services/*.grfon - and over the fixture in this folder, which holds a part no service document
+// puts beside a group of the same arity - and over each document bent one broken reference at a
+// time. A squiggle on a document the reader accepts would teach a reader to ignore the squiggles,
+// and a document the reader refuses with nothing said is one that fails at load with the editor
+// silent. The rules are the reader's, so a squiggle that drifts from them fails here.
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
@@ -146,12 +147,29 @@ function takesOf(group) {
 	return group.takes === undefined ? 0 : group.takes;
 }
 
+// The corpus: the service documents, then the fixture here. Its two groups take the same two
+// arguments and only one of them holds provides, which is the pair a provides use is bent with -
+// no service document has one, so without it the reader's provides rule would be compared nowhere.
+const FIXTURES = ["provides.grfon"];
+
+function corpus() {
+	const service = fs
+		.readdirSync(documents)
+		.filter((file) => file.endsWith(".grfon"))
+		.sort()
+		.map((file) => ({ name: file, text: fs.readFileSync(path.join(documents, file), "utf8") }));
+	const fixtures = FIXTURES.map((file) => ({
+		name: `test/${file}`,
+		text: fs.readFileSync(path.join(__dirname, file), "utf8"),
+	}));
+	return [...service, ...fixtures];
+}
+
 // The corpus and its bent copies, each with the squiggle codes grfon.js should report and the
 // group names the reader's own sentence should mention.
 function cases() {
 	const out = [];
-	for (const name of fs.readdirSync(documents).filter((file) => file.endsWith(".grfon")).sort()) {
-		const text = fs.readFileSync(path.join(documents, name), "utf8");
+	for (const { name, text } of corpus()) {
 		const found = model(text);
 		const named = new Map(found.groups.map((group) => [group.name, group]));
 		out.push({ what: name, text, codes: [], names: [] });
@@ -298,7 +316,7 @@ test("every squiggle on a service document says what the reader says", (t) => {
 		assert.ok(codes.has(code), `a document was bent into ${code}`);
 	}
 	const bent = new Set(found.map((each) => each.expected).filter(Boolean));
-	for (const kind of ["params", "facts", "once", "series", "reply", "endpoint"]) {
+	for (const kind of ["params", "facts", "once", "series", "provides", "reply", "endpoint"]) {
 		assert.ok(bent.has(kind), `a use of a ${kind} was bent into a group that does not hold it`);
 	}
 	assert.ok(

@@ -1,0 +1,33 @@
+// A declaration the reader cross-check bends, not a service: two groups of the same arity, one
+// holding provides and one holding params, so a provides use can be pointed at the group that does
+// not hold it. No document in services/ puts those two things side by side - its provides groups
+// are the only ones with a takes, so there is never a group of the same arity to substitute - and
+// without this file the check would compare the reader's provides rule nowhere.
+
+service: fixture.test
+
+groups: {
+  // Two arguments: the variable the fact reads, and the predicate it is checked by. Both are
+  // filled in when an endpoint declares the reference, so this group carries no placeholders.
+  offered: {
+    takes: {variable; predicate}
+    provides: {
+      {fact: {<predicate>; ?value; $.<variable>}; about: ?value}
+    }
+  }
+  // The same two arguments, holding a parameter instead: the group a provides use is bent into,
+  // which the reader refuses with "shaped holds params, and a provides was expected".
+  shaped: {
+    takes: {variable; predicate}
+    params: {
+      {name: <variable>; type: number; doc: Read by <predicate>.}
+    }
+  }
+}
+
+endpoints: {
+  read: {
+    path: /read
+    provides: {@offered(temperature, has-temperature)}
+  }
+}
