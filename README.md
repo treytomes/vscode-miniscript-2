@@ -408,10 +408,15 @@ the packaged extension does not include them.
   diagnostics' and the completion and signature-help providers' wiring against a stub
   `vscode`, the Testing panel's tests, the notebook's tests: its file format and
   controller against a stub `vscode`, and its cell protocol against the real interpreter,
-  and the GRFON grammar's, tokenized with `vscode-textmate` and `vscode-oniguruma`. The
-  interpreter tests skip when `../3rd-party` has no interpreter and
-  `MINISCRIPT_EXE_PATH` is unset; the grammar test also reads `../services/*.grfon` when
-  the extension sits inside the project, and skips that half when it does not.
+  the GRFON grammar's, tokenized with `vscode-textmate` and `vscode-oniguruma`, and the
+  GRFON reader's, which asks `../src/services/document.ms` about every
+  `../services/*.grfon` and about `test/provides.grfon` and fails where its verdict or its
+  sentence differs from `grfon.js`'s. The interpreter tests skip when `../3rd-party` has
+  no interpreter and `MINISCRIPT_EXE_PATH` is unset; the reader's check finds its
+  interpreter from `MINISCRIPT_EXE_PATH` in the project's `.env`, then the environment,
+  then `miniscript` on `PATH`, and skips when none names one. The
+  grammar test also reads `../services/*.grfon` when the extension sits inside the
+  project, and skips that half when it does not.
 - `npm run test:editor` launches a real VS Code with this folder as the development
   extension and `e2e/fixtures` as the workspace, then checks one hover, one completion, one
   diagnostic and one semantic token through the editor's own commands — the wiring
@@ -422,8 +427,11 @@ the packaged extension does not include them.
   is the table of intrinsic functions and methods; `lint.js` finds the problems those two
   can see without running the file; `features.js` turns them into the hover, definition,
   outline, completion and signature-help providers and the diagnostics.
+- `interpreter.js` finds the interpreter with no `vscode` in it — the project's `.env`
+  and `PATH`, the two looks `extension.js` takes after its own setting — so the reader's
+  check can look where the extension looks instead of copying the search.
 - `run.js` is the Run commands: the file with arguments, the selection in a REPL, and
-the REPL itself.
+  the REPL itself.
 - `notebook-session.js` is the cell protocol — the interpreter process, what is written
   to it, and how its output is read back — and uses no `vscode`, so it is tested against
   the interpreter itself; `notebook.js` is the `.msnb` serializer and the controller
