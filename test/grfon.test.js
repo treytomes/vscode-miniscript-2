@@ -12,19 +12,24 @@ const { model, lint } = require("../grfon.js");
 const services = path.join(__dirname, "..", "..", "services");
 const DOCUMENTS = ["openmeteo", "geocode", "ipwhois"];
 
+// The documents live in the micro-expert checkout this extension sits in; a checkout of the
+// extension on its own (CI) has none, so the checks that read them are skipped there.
+const noServices = fs.existsSync(services) ? false : "no ../services beside the extension";
+
 function service(name) {
 	return fs.readFileSync(path.join(services, `${name}.grfon`), "utf8");
 }
 
 function linesOf(text) {
-	return text.split("\n");
+	// A checkout on Windows may hold the documents with CRLF endings.
+	return text.split(/\r?\n/);
 }
 
 function at(text, line, word) {
 	return { line, character: linesOf(text)[line].indexOf(word) };
 }
 
-test("the groups are the names the groups block declares, and nothing deeper", () => {
+test("the groups are the names the groups block declares, and nothing deeper", { skip: noServices }, () => {
 	const text = service("openmeteo");
 	const lines = linesOf(text);
 	const found = model(text);
@@ -42,7 +47,7 @@ test("the groups are the names the groups block declares, and nothing deeper", (
 	);
 });
 
-test("the groups section spans its name to its closing brace", () => {
+test("the groups section spans its name to its closing brace", { skip: noServices }, () => {
 	const text = service("openmeteo");
 	const lines = linesOf(text);
 	const found = model(text);
@@ -52,7 +57,7 @@ test("the groups section spans its name to its closing brace", () => {
 	assert.equal(lines[found.section.range.end.line].trim(), "}");
 });
 
-test("a reference points at its own name, not at the at sign", () => {
+test("a reference points at its own name, not at the at sign", { skip: noServices }, () => {
 	const text = service("openmeteo");
 	const lines = linesOf(text);
 	const found = model(text);
@@ -71,7 +76,7 @@ test("a reference points at its own name, not at the at sign", () => {
 	}
 });
 
-test("a use names the kind it expects, and a reply's use is a reply", () => {
+test("a use names the kind it expects, and a reply's use is a reply", { skip: noServices }, () => {
 	const text = service("openmeteo");
 	const found = model(text);
 	const expected = new Map(
@@ -84,7 +89,7 @@ test("a use names the kind it expects, and a reply's use is a reply", () => {
 	assert.ok(expected.has("weatherReply:reply"), "a reply's use is a reply");
 });
 
-test("the project's own documents are declarations the reader accepts", () => {
+test("the project's own documents are declarations the reader accepts", { skip: noServices }, () => {
 	for (const name of DOCUMENTS) {
 		assert.deepEqual(lint(service(name)), [], `${name}.grfon earns no squiggle`);
 	}

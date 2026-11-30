@@ -58,7 +58,8 @@ function reader(command, texts) {
 			assert.fail(`the reader could not be asked: ${error.message}`);
 		}
 		const answers = new Map();
-		for (const line of said.split("\n")) {
+		// The interpreter ends its lines with CRLF on Windows.
+		for (const line of said.split(/\r?\n/)) {
 			if (line.trim() === "") continue;
 			const [verdict, file, ...rest] = line.split("\t");
 			answers.set(file, verdict === "ok" ? "" : rest.join("\t"));
