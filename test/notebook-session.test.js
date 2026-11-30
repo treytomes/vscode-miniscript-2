@@ -70,6 +70,89 @@ test("a cell of several lines goes inside one block; a single line stands alone"
 	assert.equal(scriptFor("if x then print 1", "MARK").bare, true);
 });
 
+test("a statement whose brackets span lines is written as one line", () => {
+	// The REPL reads `m = {` alone as a broken statement, so the lines it continues on
+	// join it - comments and blank lines dropped - and the cell stays bare.
+	const map = scriptFor('m = {\r\n\t"a": 1, // first\r\n\r\n\t"b": [2,\r\n\t\t3],\r\n}', "MARK");
+	assert.equal(map.bare, true);
+	assert.equal(map.text, 'm = { "a": 1, "b": [2, 3], }\nprint "MARK"\n');
+
+	// A function literal inside the brackets keeps its statements apart with `;`.
+	const fn = scriptFor('m = {"f": function(a)\n\tif a then\n\t\treturn "{"\n\tend if\n\treturn 1 +\n\t\t2\nend function}\nprint m.f(0)', "MARK");
+	assert.equal(
+		fn.text,
+		'if true then\nm = {"f": function(a); if a then; return "{"; end if; return 1 + 2; end function}\nprint m.f(0)\nend if\nprint "MARK"\n'
+	);
+
+	// A top-level function is a block the REPL reads on its own, so it is left alone.
+	const block = "f = function(a)\n\treturn [a,\n\t\t1]\nend function";
+	assert.equal(scriptFor(block, "MARK").text, `if true then\nf = function(a)\n\treturn [a, 1]\nend function\nend if\nprint "MARK"\n`);
+});
+
+test("a map literal over several lines defines the map", { skip }, async (t) => {
+	const session = open(t);
+	const result = await run(
+		session,
+		'keys = {\r\n    "`": {"x": 0, "y": 0},\r\n\t"1": {"x": 1, "y": 0},\r\n\r\n    char(9): {"x": 0, "y": 1}, // tab\r\n\t"f": function(a)\r\n\t\treturn a + 1\r\n\tend function,\r\n}\r\nprint keys.len\r\nprint keys.f(1)'
+	);
+	assert.equal(result.success, true, result.error);
+	assert.equal(result.output, "4\n2\n");
+	assert.equal((await run(session, "[1,\n2,\n3]")).output, "[1, 2, 3]\n");
+});
+
+test("a cell's input is asked for, and shown with its prompt", { skip }, async (t) => {
+	const session = open(t);
+	const asked = [];
+	const answers = ["walt", "3"];
+	const answer = async (prompt) => {
+		asked.push(prompt);
+		return answers.shift();
+	};
+
+	const chunks = [];
+	const result = await session.run(
+		'word = input("Enter a word: ")\nn = input("How many? ").val\nfor i in range(1, n)\n\tprint word\nend for',
+		(text) => chunks.push(text),
+		answer
+	);
+	assert.equal(result.success, true, result.error);
+	assert.deepEqual(asked, ["Enter a word: ", "How many? "]);
+	assert.equal(chunks.join(""), "Enter a word: walt\nHow many? 3\nwalt\nwalt\nwalt\n");
+
+	// The session carries on, and the next cell's own input is asked for in turn.
+	answers.push("again");
+	const next = await run(session, 'print word + "!"');
+	assert.equal(next.output, "walt!\n");
+	const bare = [];
+	const echoed = await session.run('input("Once more: ")', (text) => bare.push(text), answer);
+	assert.equal(echoed.success, true, echoed.error);
+	assert.equal(bare.join(""), "Once more: again\nagain\n");
+});
+
+test("a cell's output holds the prompt and the line given", { skip }, async (t) => {
+	const session = open(t);
+	const chunks = [];
+	const result = await session.run(
+		'print "before"\nname = input("Name: ")\nprint "hi " + name',
+		(text) => chunks.push(text),
+		() => "Ada\nignored"
+	);
+	assert.equal(result.success, true, result.error);
+	assert.equal(chunks.join(""), "before\nName: Ada\nhi Ada\n");
+});
+
+test("a cell given no answer is stopped, and the next cell starts afresh", { skip }, async (t) => {
+	const session = open(t);
+	const declined = await bounded(session.run('x = input("? ")', () => {}, () => undefined), 10000);
+	assert.equal(declined.success, false);
+	assert.match(declined.error, /no answer was given to input/);
+
+	const unanswerable = await bounded(session.run('x = input("? ")', () => {}), 10000);
+	assert.match(unanswerable.error, /none can be given here/);
+
+	assert.equal((await run(session, "print 1 + 1")).output, "2\n");
+});
+
 test("a cell's prints are the cell's output", { skip }, async (t) => {
 	const session = open(t);
 	const result = await run(session, 'print "a"\nprint "b"');

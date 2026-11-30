@@ -6,6 +6,7 @@
 const path = require("path");
 const vscode = require("vscode");
 const { NotebookSession } = require("./notebook-session");
+const { readCells, outputsOf, toMarkdown, notebookEnvironment } = require("./notebook-markdown");
 
 const NOTEBOOK_TYPE = "miniscript-notebook";
 const LANGUAGE = "miniscript";
@@ -24,29 +25,14 @@ function drawnOutput(draw) {
 }
 
 // The file is JSON: a list of cells, each one a kind and its source. Markdown cells are
-// kept as themselves, so a notebook can explain the code between its cells.
+// kept as themselves, so a notebook can explain the code between its cells. The reading
+// itself is notebook-markdown.js's, which the command-line export shares.
 function deserialize(bytes) {
-	const text = Buffer.from(bytes).toString("utf8").trim();
-	if (!text) return new vscode.NotebookData([codeCell("")]);
-
-	let raw;
-	try {
-		raw = JSON.parse(text);
-	} catch (error) {
-		throw new Error(`Not a MiniScript notebook: ${error.message}`);
-	}
-	if (!raw || !Array.isArray(raw.cells)) {
-		throw new Error("Not a MiniScript notebook: it has no cells.");
-	}
-
-	const cells = raw.cells.map((cell) => {
-		const source = Array.isArray(cell && cell.source)
-			? cell.source.join("")
-			: String((cell && cell.source) || "");
-		return cell && (cell.kind === "markdown" || cell.cell_type === "markdown")
-			? new vscode.NotebookCellData(vscode.NotebookCellKind.Markup, source, "markdown")
-			: codeCell(source);
-	});
+	const cells = readCells(Buffer.from(bytes).toString("utf8")).map((cell) =>
+		cell.kind === "markdown"
+			? new vscode.NotebookCellData(vscode.NotebookCellKind.Markup, cell.source, "markdown")
+			: codeCell(cell.source)
+	);
 	if (!cells.length) cells.push(codeCell(""));
 	return new vscode.NotebookData(cells);
 }
@@ -60,10 +46,9 @@ function serialize(data) {
 	return Buffer.from(`${JSON.stringify({ version: 1, cells }, null, "\t")}\n`, "utf8");
 }
 
-// resolveInterpreter, projectDirFor and readEnvValue come from extension.js, so a
-// notebook finds the interpreter and the project the same way Run MiniScript File and
-// the Testing panel do.
-function register(context, { resolveInterpreter, projectDirFor, readEnvValue }) {
+// resolveInterpreter and projectDirFor come from extension.js, so a notebook finds the
+// interpreter and the project the same way Run MiniScript File and the Testing panel do.
+function register(context, { resolveInterpreter, projectDirFor }) {
 	const controller = vscode.notebooks.createNotebookController(
 		"miniscript2-notebook",
 		NOTEBOOK_TYPE,
@@ -86,17 +71,6 @@ function register(context, { resolveInterpreter, projectDirFor, readEnvValue }) 
 	const sessions = new Map();
 	let order = 0;
 
-	function environment(dir, notebookDir) {
-		// A cell imports the way the project's own programs do. The REPL has no script of
-		// its own, so the folder next to it is the project folder, and `src` is where this
-		// project keeps its modules; MS_IMPORT_PATH in .env overrides both.
-		const configured = readEnvValue(dir, "MS_IMPORT_PATH");
-		const importPath =
-			configured ||
-			[...new Set([notebookDir, path.join(dir, "src"), dir])].join(path.delimiter);
-		return { ...process.env, MS_IMPORT_PATH: importPath, NO_COLOR: "1" };
-	}
-
 	function sessionFor(notebook, dir, interpreter) {
 		const key = notebook.uri.toString();
 		let session = sessions.get(key);
@@ -108,7 +82,7 @@ function register(context, { resolveInterpreter, projectDirFor, readEnvValue }) 
 			session = new NotebookSession({
 				command: interpreter.command,
 				cwd: dir,
-				env: environment(dir, path.dirname(file)),
+				env: notebookEnvironment(dir, path.dirname(file)),
 				// The notebook stands in for the entry script a program would have, so
 				// a loader that asks `shellArgs` where it was started finds an answer.
 				shellArgs: [file],
@@ -142,14 +116,28 @@ function register(context, { resolveInterpreter, projectDirFor, readEnvValue }) 
 			const session = sessionFor(notebook, dir, interpreter);
 			const cancellation = execution.token.onCancellationRequested(() => session.stop());
 			let printed = "";
-			const result = await session.run(cell.document.getText(), (text) => {
-				printed += text;
-				// The whole of what the cell has printed so far: replaceOutput replaces, so
-				// handing over only the newest piece would hide the pieces before it.
-				execution.replaceOutput([
-					new vscode.NotebookCellOutput([vscode.NotebookCellOutputItem.stdout(printed)]),
-				]);
-			});
+			const result = await session.run(
+				cell.document.getText(),
+				(text) => {
+					printed += text;
+					// The whole of what the cell has printed so far: replaceOutput replaces, so
+					// handing over only the newest piece would hide the pieces before it.
+					execution.replaceOutput([
+						new vscode.NotebookCellOutput([vscode.NotebookCellOutputItem.stdout(printed)]),
+					]);
+				},
+				// The cell's `input`: an input box with the cell's own prompt. Escape stops the
+				// cell, and stopping the cell closes the box.
+				(prompt) =>
+					vscode.window.showInputBox(
+						{
+							title: "MiniScript input",
+							prompt: prompt.trim() || "The cell is waiting for a line of input.",
+							ignoreFocusOut: true,
+						},
+						execution.token
+					)
+			);
 			cancellation.dispose();
 
 			if (result.success) {
@@ -198,9 +186,56 @@ function register(context, { resolveInterpreter, projectDirFor, readEnvValue }) 
 		);
 	}
 
+	// The open notebook as one Markdown file, each cell with the outputs it shows now: a
+	// cell not run is exported as its code alone. A drawn SVG is written beside the file.
+	async function exportMarkdown() {
+		const editor = vscode.window.activeNotebookEditor;
+		const notebook = editor ? editor.notebook : undefined;
+		if (!notebook || notebook.notebookType !== NOTEBOOK_TYPE) {
+			vscode.window.showWarningMessage("Open a MiniScript notebook to export it.");
+			return;
+		}
+
+		const source =
+			notebook.uri.scheme === "file"
+				? notebook.uri.fsPath
+				: path.join(projectDirFor(notebook.uri), "untitled.msnb");
+		const target = await vscode.window.showSaveDialog({
+			defaultUri: vscode.Uri.file(source.replace(/\.msnb$/i, "") + ".md"),
+			filters: { Markdown: ["md"] },
+			saveLabel: "Export",
+		});
+		if (!target) return;
+
+		const cells = notebook.getCells().map((cell) => ({
+			kind: cell.kind === vscode.NotebookCellKind.Markup ? "markdown" : "code",
+			source: cell.document.getText(),
+			outputs: cell.outputs.flatMap((output) => outputsOf(output.items)),
+		}));
+		const name = path.basename(target.fsPath).replace(/\.md$/i, "");
+		const { markdown, files } = toMarkdown(cells, { name });
+
+		const folder = vscode.Uri.file(path.dirname(target.fsPath));
+		await vscode.workspace.fs.writeFile(target, Buffer.from(markdown, "utf8"));
+		for (const file of files) {
+			await vscode.workspace.fs.writeFile(
+				vscode.Uri.joinPath(folder, file.name),
+				Buffer.from(file.text, "utf8")
+			);
+		}
+
+		const extra = files.length ? ` and ${files.length} SVG file${files.length === 1 ? "" : "s"}` : "";
+		const choice = await vscode.window.showInformationMessage(
+			`Exported ${path.basename(target.fsPath)}${extra}.`,
+			"Open Preview"
+		);
+		if (choice) await vscode.commands.executeCommand("markdown.showPreview", target);
+	}
+
 	context.subscriptions.push(
 		vscode.commands.registerCommand("miniscript2.newNotebook", newNotebook),
 		vscode.commands.registerCommand("miniscript2.restartNotebook", restartNotebook),
+		vscode.commands.registerCommand("miniscript2.exportNotebookMarkdown", exportMarkdown),
 		vscode.workspace.onDidCloseNotebookDocument((notebook) => {
 			const key = notebook.uri.toString();
 			const session = sessions.get(key);

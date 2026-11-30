@@ -131,8 +131,37 @@ the entry script is still working from a path of its own — this project's load
 against the folder the module was loaded from, which a notebook does not have, so name the
 file relative to the project folder instead (`"data/facts.kb"`).
 
-A cell cannot read the keyboard: `input` would swallow the notebook's own lines, so a
-program that asks questions belongs in **Run MiniScript File** and its terminal.
+**Exporting to Markdown.** **Export MiniScript Notebook as Markdown** (the notebook toolbar,
+or the Command Palette) writes the open notebook as one `.md` file, each cell with the
+outputs it shows now; a cell not yet run is exported as its code. Markdown cells are kept
+as they are, code goes in ` ```miniscript ` blocks, printed text and errors in ` ```text `
+blocks, and a Mermaid diagram as its own ` ```mermaid ` block, which GitHub and VS Code's
+preview draw. An SVG is written beside the document as `<name>-1.svg` and linked, since
+GitHub strips an SVG written inline. Because outputs are not saved in the `.msnb`, the same
+export can be made without the editor by running the notebook fresh:
+
+```
+node export-notebook.js path/to/notes.msnb [out.md] [--interpreter <path>] [--project <dir>] [--answer <line>]...
+```
+
+That runs every code cell in order in one new session, a failing cell included (its error is
+in the document, and the exit code is 1). The project defaults to the nearest folder above
+the notebook holding a `.env`, and the interpreter is found as below: `--interpreter`, then
+`MINISCRIPT_EXE_PATH`, the project's `.env`, and `miniscript` on PATH.
+
+**Multi-line brackets.** The REPL a notebook drives reads on to the next line only inside a
+block, not inside an open `{`, `[` or `(`, so a cell's statement whose brackets span lines is
+handed to it as one line — comments and blank lines dropped, and the statements of a
+function literal written inside the brackets separated by `;`. A map literal laid out over
+many lines therefore runs in a cell exactly as it does in a file.
+
+**Input.** A cell's `input("Enter a word: ")` opens an input box with that prompt, and the
+cell's output shows the prompt and the line given, as a terminal would. Escape stops the
+cell (the session restarts with the next one, as the stop button does), and stopping the
+cell closes the box. The session puts its own `input` in place of the interpreter's,
+because the REPL's stdin is where the notebook writes its cells. An export from the command
+line answers `input` from its `--answer <line>` options in order, then from the terminal
+when it runs in one; a cell asking for more than that is stopped and its error exported.
 
 A cell is a MiniScript document to the editor, so everything the rest of this README
 describes works inside one: the tooltip, Ctrl-click, the Outline, completion after a dot,

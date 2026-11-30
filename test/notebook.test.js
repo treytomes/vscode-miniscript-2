@@ -25,9 +25,6 @@ const skip = interpreter
 	: "no MiniScript interpreter in ../3rd-party and no MINISCRIPT_EXE_PATH";
 
 const workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), "miniscript-notebook-"));
-after(() => {
-	fs.rmSync(workspaceDir, { recursive: true, force: true });
-});
 
 class NotebookCellData {
 	constructor(kind, value, languageId) {
@@ -145,9 +142,20 @@ const { register, deserialize, serialize } = require("../notebook.js");
 // Every controller's sessions, so a process started by a test is stopped with it.
 const started = [];
 
-after(() => {
+// The sessions are stopped before the folder they run in is removed: on Windows a running
+// process holds its working folder, and a killed one lets go only once it has exited.
+after(async () => {
 	for (const sessions of started) {
 		for (const session of sessions.values()) session.dispose();
+	}
+	for (let attempt = 0; ; attempt += 1) {
+		try {
+			fs.rmSync(workspaceDir, { recursive: true, force: true });
+			return;
+		} catch (error) {
+			if (attempt >= 50) throw error;
+			await new Promise((resolve) => setTimeout(resolve, 100));
+		}
 	}
 });
 

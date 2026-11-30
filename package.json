@@ -13,7 +13,8 @@
   "main": "./extension.js",
   "scripts": {
     "test": "node --test",
-    "test:editor": "node e2e/run.js"
+    "test:editor": "node e2e/run.js",
+    "export-notebook": "node export-notebook.js"
   },
   "engines": {
     "vscode": "^1.75.0"
@@ -123,6 +124,11 @@
         "command": "miniscript2.restartNotebook",
         "title": "Restart MiniScript Session",
         "icon": "$(debug-restart)"
+      },
+      {
+        "command": "miniscript2.exportNotebookMarkdown",
+        "title": "Export MiniScript Notebook as Markdown",
+        "icon": "$(markdown)"
       }
     ],
     "menus": {
@@ -145,6 +151,17 @@
           "command": "miniscript2.restartNotebook",
           "when": "notebookType == miniscript-notebook",
           "group": "navigation@1"
+        },
+        {
+          "command": "miniscript2.exportNotebookMarkdown",
+          "when": "notebookType == miniscript-notebook",
+          "group": "navigation@2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "miniscript2.exportNotebookMarkdown",
+          "when": "notebookType == miniscript-notebook"
         }
       ]
     },
