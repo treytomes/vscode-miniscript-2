@@ -4,6 +4,7 @@ const vscode = require("vscode");
 const testing = require("./testing");
 const features = require("./features");
 const grfon = require("./grfon-features");
+const grfonSchema = require("./grfon-schema");
 const notebook = require("./notebook");
 const run = require("./run");
 const { readEnvValue, findOnPath } = require("./interpreter");
@@ -57,7 +58,15 @@ function activate(context) {
 	run.register(context, { resolveInterpreter, projectDirFor, readEnvValue });
 	testing.register(context, { resolveInterpreter });
 	features.register(context);
-	grfon.register(context);
+	// A .grfon document is squiggled with the clause lists of the reader in its own folder, asked
+	// once and cached; a workspace without one keeps to the references.
+	grfon.register(context, {
+		schemaFor: (uri) => {
+			const dir = projectDirFor(uri);
+			const found = resolveInterpreter(dir);
+			return found.command ? grfonSchema.read(dir, found.command) : undefined;
+		},
+	});
 	notebook.register(context, { resolveInterpreter, projectDirFor, readEnvValue });
 }
 

@@ -259,3 +259,136 @@ test("every squiggle on a service document says what the reader says", (t) => {
 		assert.ok(bent.has(kind), `a use of a ${kind} was bent into a group that does not hold it`);
 	}
 });
+
+// ── The clauses, level by level ─────────────────────────────────────────────
+// The clause lists are the reader's own page (src/services/describe.ms), parsed by grfon-schema.js,
+// so none of them is written a second time here. Every level the page names is bent once - a clause
+// misspelt in a document written for it - and both the reader and the squiggle have to name that
+// clause. The last check is the coverage: a level the reader gains fails here until it has a case,
+// so the comparison stays whole rather than reaching the levels that were easy.
+const schema = require("../grfon-schema.js");
+
+const BENT = [
+	{
+		level: "declaration",
+		clause: "servce",
+		text: "endpoints: {a: {path: /x; reply: {facts: {}}}}\nservce: x",
+	},
+	{
+		level: "group",
+		clause: "paramz",
+		text: "groups: {g: {paramz: {}}}\nendpoints: {a: {path: /x; reply: {facts: {}}}}",
+	},
+	{
+		level: "endpoint",
+		clause: "pth",
+		text: "endpoints: {a: {pth: /x; reply: {facts: {}}}}",
+	},
+	{
+		level: "reply",
+		clause: "factz",
+		text: "endpoints: {a: {path: /x; reply: {factz: {}}}}",
+	},
+	{
+		level: "refuse",
+		clause: "mesage",
+		text: "endpoints: {a: {path: /x; reply: {facts: {}; refuse: {when: error; is: 1; mesage: reason}}}}",
+	},
+	{
+		level: "subject",
+		clause: "jin",
+		text: "endpoints: {a: {path: /x; reply: {facts: {}; subject: {name: p; from: {x}; jin: /}}}}",
+	},
+	{
+		level: "label",
+		clause: "namez",
+		text: "endpoints: {a: {path: /x; reply: {facts: {}; label: {namez: {a}}}}}",
+	},
+	{
+		level: "series",
+		clause: "knd",
+		text: "endpoints: {a: {path: /x; reply: {series: {path: $.h; knd: hour}}}}",
+	},
+	{
+		level: "each",
+		clause: "az",
+		text: "endpoints: {a: {path: /x; reply: {facts: {}; each: {path: $.x; az: y}}}}",
+	},
+	{
+		level: "provides",
+		clause: "abot",
+		text:
+			"endpoints: {a: {path: /x; reply: {facts: {{has-x; ?p; $.x}}}; " +
+			"provides: {{fact: {has-x; ?p; ?v}; abot: ?p}}}}",
+	},
+	{
+		level: "param",
+		clause: "dc",
+		text: "endpoints: {a: {path: /x; params: {{name: q; type: text; dc: doc}}; reply: {facts: {}}}}",
+	},
+	{
+		level: "annotation",
+		clause: "confidance",
+		text: "endpoints: {a: {path: /x; reply: {facts: {{has-x; ?p; $.x; {at: $.t; confidance: 50}}}}}}",
+	},
+	{
+		level: "span",
+		clause: "ore",
+		text: "endpoints: {a: {path: /x; reply: {facts: {{has-x; ?p; $.x; {at: {span: {?a; ?b}; ore: ?a}}}}}}}",
+	},
+];
+
+// Where a word is: the line and column of its first letter, which is where a squiggle starts.
+function where(text, word) {
+	const before = text.slice(0, text.indexOf(word)).split("\n");
+	return { line: before.length - 1, character: before[before.length - 1].length };
+}
+
+test("every clause a level does not have is squiggled where the reader refuses it", (t) => {
+	const probe = path.join(root, "src", "services", "describe.ms");
+	if (!fs.existsSync(declaration) || !fs.existsSync(probe)) {
+		t.skip("no ../src/services beside the extension");
+		return;
+	}
+	const located = interpreterFor();
+	if (located.missing) assert.fail(located.missing);
+	if (!located.command) {
+		t.skip("no MINISCRIPT_EXE_PATH and no miniscript on PATH");
+		return;
+	}
+
+	const keys = schema.read(root, located.command);
+	assert.ok(keys, "the reader's own page was read as its clause lists");
+	// A clause a list kept by hand would miss: the endpoint's own key variable, which the reader
+	// reads and the extension has no other reason to know about.
+	assert.ok(keys.endpoint.includes("keyEnv"), "the lists are the reader's, keyEnv included");
+
+	// Nothing to say about the documents the reader accepts: with the walk against real nesting -
+	// groups holding endpoint and reply fragments, series, once, provides - the lists find no
+	// clause to object to.
+	for (const file of fs.readdirSync(documents).filter((each) => each.endsWith(".grfon"))) {
+		const text = fs.readFileSync(path.join(documents, file), "utf8");
+		assert.deepEqual(lint(text, keys), [], `${file}: the reader's own lists find nothing to say`);
+	}
+
+	const answers = reader(located.command, BENT.map((each) => each.text));
+	BENT.forEach((each, index) => {
+		const why = answers[index];
+		assert.ok(why.includes(each.clause), `${each.level}: the reader names ${each.clause}: ${why}`);
+
+		const found = lint(each.text, keys).filter((problem) => problem.code === "unknown-clause");
+		assert.equal(found.length, 1, `${each.level}: one clause is squiggled: ${JSON.stringify(found)}`);
+		assert.equal(found[0].level, each.level, `${each.level}: the squiggle is on that level`);
+		assert.ok(found[0].message.includes(each.clause), `${each.level}: and names the clause`);
+
+		const spot = where(each.text, each.clause);
+		assert.equal(found[0].line, spot.line, `${each.level}: on the clause's line`);
+		assert.equal(found[0].character, spot.character, `${each.level}: at its first letter`);
+	});
+
+	assert.deepEqual(
+		BENT.map((each) => each.level).sort(),
+		Object.keys(keys).sort(),
+		"every level the reader names has a case here"
+	);
+});

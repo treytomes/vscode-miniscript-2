@@ -206,6 +206,26 @@ test("arguments are counted the way the reader counts them", () => {
 	);
 });
 
+test("the clause lists are the reader's, and without them only references are reported", () => {
+	const keys = {
+		declaration: ["endpoints", "service"],
+		endpoint: ["path", "reply"],
+		reply: ["facts"],
+	};
+	const text = ["service: x", "endpoints: {one: {path: /x; reply: {facts: {}}}}"].join("\n");
+	const bent = ["service: x", "servce: y", "endpoints: {one: {path: /x; reply: {factz: {}}}}"].join("\n");
+
+	assert.deepEqual(lint(text, keys), [], "every clause is one its level has");
+	assert.deepEqual(
+		lint(bent, keys).map((each) => [each.code, each.message]),
+		[
+			["unknown-clause", "a declaration has no servce"],
+			["unknown-clause", "a reply has no factz"],
+		]
+	);
+	assert.deepEqual(lint(bent), [], "without the lists, a misspelt clause is not a reference");
+});
+
 test("an escaped, quoted or commented at sign is text, not a name", () => {
 	const text = [
 		"groups: {",

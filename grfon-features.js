@@ -1,8 +1,8 @@
 // grfon-features.js — the VS Code side of grfon.js for a .grfon declaration: Go to
 // Definition (Ctrl-click) and Find All References on a group's name, the Outline of the
-// groups the document declares, and a squiggle on each reference the reader would refuse.
-// grfon.js reads the document; this file only turns its records into what the providers and
-// the DiagnosticCollection take.
+// groups the document declares, and a squiggle on each reference or clause the reader would
+// refuse. grfon.js reads the document; this file only turns its records into what the providers
+// and the DiagnosticCollection take, and asks for the reader's clause lists once per folder.
 
 const vscode = require("vscode");
 const { lint, model } = require("./grfon");
@@ -130,7 +130,10 @@ function toDiagnostic(found) {
 	return diagnostic;
 }
 
-function register(context) {
+// `schemaFor(uri)` answers the reader's clause lists for a document, or undefined where the reader
+// is not in the folder; without it, only references are squiggled.
+function register(context, options = {}) {
+	const schemaFor = options.schemaFor;
 	const diagnostics = vscode.languages.createDiagnosticCollection("grfon");
 	const timers = new Map();
 
@@ -141,10 +144,18 @@ function register(context) {
 		);
 	}
 
-	// Reading a declaration is the parse alone, so a check needs no file and no workspace.
+	// Reading a declaration is the parse alone, so a check needs no file and no workspace; the
+	// clause lists are the one thing asked of the reader, and a reader that cannot be asked is no
+	// clause squiggles rather than a broken editor.
 	function check(document) {
 		if (!watched(document)) return;
-		diagnostics.set(document.uri, lint(document.getText()).map(toDiagnostic));
+		let schema;
+		try {
+			schema = schemaFor ? schemaFor(document.uri) : undefined;
+		} catch {
+			schema = undefined;
+		}
+		diagnostics.set(document.uri, lint(document.getText(), schema).map(toDiagnostic));
 	}
 
 	function later(document) {

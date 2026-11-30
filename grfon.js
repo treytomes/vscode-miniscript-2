@@ -1,6 +1,8 @@
 // grfon.js — what the names in a .grfon declaration mean without running the reader: the
-// group `@name` refers to, every place that name is written, and the refusals
-// src/services/document.ms gives for a reference the document cannot satisfy.
+// group `@name` refers to, every place that name is written, the refusals
+// src/services/document.ms gives for a reference the document cannot satisfy, and - when the
+// caller hands in the reader's own clause lists - a squiggle on each clause its level does not
+// have.
 //
 // There is no `vscode` in here, so the parse and the checks are plain functions the tests
 // call; grfon-features.js turns these records into what the providers return.
@@ -17,6 +19,44 @@ const SPACE = " \t\r\n";
 // The parts of a fragment that hold references: a value written under one of these is expanded
 // as that part, so the group it names must hold that part too.
 const PARTS = ["params", "provides", "facts", "once", "series", "reply"];
+
+// ── Where each level sits ───────────────────────────────────────────────────
+// A level's clauses are not here: the reader owns them, and lint() is handed them by
+// grfon-schema.js. What this file knows is which clause is read at which level, which is the shape
+// of a declaration rather than its vocabulary.
+
+// `groups: {name: ...}` and `endpoints: {name: ...}` hold one level per named entry.
+const NAMED = { groups: "group", endpoints: "endpoint" };
+
+// The clauses whose value is a map of clauses, and the level it is read at. A value may be one map
+// or a run of them - `params: {{name: q}; {name: r}}` - and a `@name` is neither.
+const NESTED = {
+	group: { endpoint: "endpoint", params: "param", provides: "provides", reply: "reply", series: "series" },
+	endpoint: { params: "param", provides: "provides", reply: "reply" },
+	reply: { each: "each", label: "label", refuse: "refuse", series: "series", subject: "subject" },
+	annotation: { at: "span" },
+};
+
+// A fact line's fourth part is its annotations: the one level inside a list of parts.
+const LINES = ["facts", "once"];
+
+// What a refusal calls the level, in the reader's voice. A level this does not know is said by its
+// own name, so a clause the reader gains is squiggled before the words for it are here.
+const SAYS = {
+	declaration: "a declaration",
+	group: "a group",
+	endpoint: "an endpoint",
+	reply: "a reply",
+	refuse: "a reply's refuse",
+	subject: "a reply's subject",
+	label: "a reply's label",
+	series: "a reply's series",
+	each: "a reply's each",
+	provides: "an endpoint's provides",
+	param: "an endpoint's params",
+	annotation: "a fact line's annotations",
+	span: "a fact line's at",
+};
 
 // ── Reading a document ──────────────────────────────────────────────────────
 
@@ -244,6 +284,7 @@ function model(text) {
 	const references = [];
 	collect(root, { endpoint: false }, undefined, text, locate, references);
 	return {
+		root,
 		groups,
 		references,
 		section: section
@@ -283,11 +324,88 @@ function argumentMessage(name, expected, given) {
 	return `${name} takes ${expected}${plural}, and was given ${given}`;
 }
 
+// ── The clauses a level does not have ───────────────────────────────────────
+
+function unknownClause(entry, level, locate, out) {
+	const says = SAYS[level] || `${article(level)} ${level}`;
+	out.push({
+		line: locate(entry.key.start).line,
+		character: locate(entry.key.start).character,
+		endCharacter: locate(entry.key.end).character,
+		severity: "error",
+		code: "unknown-clause",
+		level,
+		message: `${says} has no ${entry.key.text}`,
+	});
+}
+
+// One map read as a level: the clauses it has, then the levels it holds - a named entry each for
+// `groups:` and `endpoints:`, and the map, or the run of maps, under a clause that holds one.
+function clauseWalk(node, level, keys, locate, out) {
+	if (!node || node.kind !== "map") return;
+	const allowed = keys[level];
+	for (const entry of node.entries) {
+		if (entry.key && allowed && !allowed.includes(entry.key.text)) {
+			unknownClause(entry, level, locate, out);
+		}
+	}
+	if (level === "declaration") {
+		for (const entry of node.entries) {
+			const inner = entry.key && NAMED[entry.key.text];
+			if (!inner || entry.value.kind !== "map") continue;
+			for (const named of entry.value.entries) {
+				if (named.key && named.value.kind === "map") {
+					clauseWalk(named.value, inner, keys, locate, out);
+				}
+			}
+		}
+	}
+	const nested = NESTED[level] || {};
+	for (const entry of node.entries) {
+		if (!entry.key) continue;
+		const child = nested[entry.key.text];
+		if (child) {
+			entriesOf(entry.value, child, keys, locate, out);
+		} else if (level === "reply" && LINES.includes(entry.key.text)) {
+			annotationsOf(entry.value, keys, locate, out);
+		}
+	}
+}
+
+// A clause's value read as its level: the map itself, and each map written on its own inside it,
+// as `params: {{name: q}; {name: r}}` writes two entries. A `@name` is left to the references.
+function entriesOf(value, level, keys, locate, out) {
+	if (!value || value.kind !== "map") return;
+	clauseWalk(value, level, keys, locate, out);
+	for (const entry of value.entries) {
+		if (!entry.key && entry.value.kind === "map") {
+			clauseWalk(entry.value, level, keys, locate, out);
+		}
+	}
+}
+
+// A reply's facts or once: what is written is one line, or a run of them, which is the test the
+// reader makes. The fourth part of a line is its annotations.
+function annotationsOf(node, keys, locate, out) {
+	if (!node || node.kind !== "map") return;
+	const parts = node.entries.map((each) => each.value);
+	if (!parts.length) return;
+	const lines = parts[0].kind === "map" ? parts : [node];
+	for (const line of lines) {
+		if (line.kind !== "map") continue;
+		const written = line.entries.map((each) => each.value);
+		if (written.length === 4 && written[3].kind === "map") {
+			entriesOf(written[3], "annotation", keys, locate, out);
+		}
+	}
+}
+
 // The problems a reference has, in the words src/services/document.ms refuses it with: a
 // name no `groups:` declares, a group used as a fragment it does not hold, and an argument
 // list that does not match the group's `takes`. A refusal is an error: the document is not
-// a declaration the reader accepts.
-function lint(text) {
+// a declaration the reader accepts. Given the reader's clause lists, the same pass marks each
+// clause its level does not have; without them, only references are reported.
+function lint(text, keys) {
 	const found = model(text);
 	const named = new Map(found.groups.map((group) => [group.name, group]));
 	const out = [];
@@ -324,6 +442,8 @@ function lint(text) {
 			);
 		}
 	}
+	if (keys) clauseWalk(found.root, "declaration", keys, locator(text), out);
+	out.sort((one, other) => one.line - other.line || one.character - other.character);
 	return out;
 }
 

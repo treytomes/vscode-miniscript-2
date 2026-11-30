@@ -13,6 +13,11 @@ suite in the Testing panel.
   references, `?term` and `$.path`, with braces that match and `}` unindenting itself.
 - A language configuration, so `//` comments toggle, brackets match and auto-close, and
   `if` / `else` / `for` / `while` / `function` … `end` blocks indent themselves.
+- **GRFON declarations** — Ctrl-click and Find All References on a group's name, an Outline of
+  the groups a document declares, and a squiggle on each reference the reader would refuse and on
+  each clause its level does not have. The clause lists are the reader's own, asked through
+  `src/services/describe.ms` when the project has one, so the editor and
+  `src/services/document.ms` cannot disagree about them.
 - **Running** — **Run MiniScript File** (a play button, also on the Command Palette)
   saves the file if it is dirty and runs it in a terminal in the project folder;
   **Run MiniScript File with Arguments** asks for them first, and they arrive in
@@ -411,7 +416,9 @@ the packaged extension does not include them.
   the GRFON grammar's, tokenized with `vscode-textmate` and `vscode-oniguruma`, and the
   GRFON reader's, which asks `../src/services/document.ms` about every
   `../services/*.grfon` and about `test/provides.grfon` and fails where its verdict or its
-  sentence differs from `grfon.js`'s. The interpreter tests skip when `../3rd-party` has
+  sentence differs from `grfon.js`'s, and the clauses' check, which reads the reader's own table
+  (`../src/services/describe.ms`) and bends one clause at every level it names, comparing the
+  squiggle with the refusal. The interpreter tests skip when `../3rd-party` has
   no interpreter and `MINISCRIPT_EXE_PATH` is unset; the reader's check finds its
   interpreter from `MINISCRIPT_EXE_PATH` in the project's `.env`, then the environment,
   then `miniscript` on `PATH`, and skips when none names one. The

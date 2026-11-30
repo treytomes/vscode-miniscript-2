@@ -104,9 +104,9 @@ Module._load = function (request, ...rest) {
 
 const grfon = require("../grfon-features.js");
 
-function activate() {
+function activate(schema) {
 	opened.events = {};
-	grfon.register({ subscriptions: [] });
+	grfon.register({ subscriptions: [] }, schema ? { schemaFor: () => schema } : {});
 	return opened.collection;
 }
 
@@ -239,4 +239,36 @@ test("a reference the reader would refuse is squiggled where it is written", () 
 	const accepted = document("groups: {\n  known: {params: {{name: a}}}\n}");
 	opened.events.open(accepted);
 	assert.deepEqual(collection.entries.get(accepted.uri.toString()), []);
+});
+
+test("a clause the reader does not have is squiggled where it is written", () => {
+	// The lists are the reader's, so what a test hands in is a schema, not a copy of them: the
+	// squiggles over the real lists are put to the reader in grfon-reader.test.js.
+	const schema = {
+		declaration: ["endpoints", "service"],
+		endpoint: ["path", "reply"],
+		reply: ["facts"],
+	};
+	const text = [
+		"endpoints: {",
+		"  one: {path: /x; reply: {requrie: {city}; facts: {}}}",
+		"}",
+	].join("\n");
+	const collection = activate(schema);
+	const doc = document(text);
+
+	opened.events.open(doc);
+	const [found] = collection.entries.get(doc.uri.toString());
+	assert.equal(found.code, "unknown-clause");
+	assert.equal(found.message, "a reply has no requrie");
+	assert.equal(found.source, "grfon");
+	assert.equal(found.severity, vscode.DiagnosticSeverity.Error);
+	assert.equal(doc.getText(found.range), "requrie");
+
+	// A folder where the reader cannot be asked keeps to the references, and says nothing about a
+	// clause it has no list for.
+	const quiet = activate();
+	const other = document(text);
+	opened.events.open(other);
+	assert.deepEqual(quiet.entries.get(other.uri.toString()), []);
 });
